@@ -1,0 +1,15 @@
+[package]
+name = "commitment-issues"
+version = "0.1.0"
+edition = "2021"
+description = "Warn about remaining TODOs in staged git changes before committing"
+license = "MIT"
+
+[[bin]]
+name = "commitment-issues"
+path = "src/main.rs"
+
+[dependencies]
+clap = { version = "4", features = ["derive"] }
+colored = "3"
+regex = "1"
