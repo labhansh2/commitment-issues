@@ -1,3 +1,4 @@
+mod context;
 mod diff;
 mod display;
 mod hook;
@@ -22,7 +23,11 @@ struct Cli {
 #[derive(Subcommand)]
 enum Commands {
     /// Scan staged changes for TODO comments (default when run as pre-commit hook)
-    Check,
+    Check {
+        /// Show nearby code context for each TODO
+        #[arg(long)]
+        detail: bool,
+    },
     /// Install as a git pre-commit hook in the current repository
     InstallHook,
     /// Remove the pre-commit hook installed by this tool
@@ -35,7 +40,8 @@ fn main() -> ExitCode {
     let result = match cli.command {
         Some(Commands::InstallHook) => hook::install(),
         Some(Commands::UninstallHook) => hook::uninstall(),
-        Some(Commands::Check) | None => check_staged(),
+        Some(Commands::Check { detail }) => check_staged(detail),
+        None => check_staged(false),
     };
 
     match result {
@@ -47,19 +53,19 @@ fn main() -> ExitCode {
     }
 }
 
-fn check_staged() -> Result<(), String> {
+fn check_staged(detail: bool) -> Result<(), String> {
     if !is_git_repo() {
         return Err("not inside a git repository".into());
     }
 
-    let diff = run_git(&["diff", "--cached", "--unified=0"])?;
+    let diff = run_git(&["diff", "--cached"])?;
     let todos = diff::parse_staged_diff(&diff);
 
     if todos.is_empty() {
         return Ok(());
     }
 
-    display::print_todos(&todos);
+    display::print_todos(&todos, detail);
     Err(format!(
         "{} todo(s) found in staged changes — commit blocked. Run `git commit --no-verify` to skip.",
         todos.len()

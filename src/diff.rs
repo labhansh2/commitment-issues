@@ -13,24 +13,23 @@ pub fn parse_staged_diff(diff: &str) -> Vec<Todo> {
 
         if raw_line.starts_with("@@") {
             current_line = parse_hunk_start(raw_line).unwrap_or(0);
-            if hunk_has_context_line(raw_line) {
-                current_line += 1;
-            }
             continue;
         }
 
-        if raw_line.starts_with('+') {
+        if let Some(added) = raw_line.strip_prefix('+') {
             if raw_line.starts_with("+++") {
                 continue;
             }
 
-            if let (Some(file), Some(priority)) = (&current_file, find_in_line(raw_line)) {
-                todos.push(Todo {
-                    file: file.clone(),
-                    line: current_line,
-                    priority,
-                    content: raw_line[1..].trim().to_string(),
-                });
+            if let Some(file) = &current_file {
+                if let Some((priority, task)) = find_in_line(added) {
+                    todos.push(Todo {
+                        file: file.clone(),
+                        line: current_line,
+                        priority,
+                        task,
+                    });
+                }
             }
 
             current_line += 1;
@@ -51,16 +50,11 @@ pub fn parse_staged_diff(diff: &str) -> Vec<Todo> {
 
 fn parse_hunk_start(header: &str) -> Option<u32> {
     // @@ -old_start,old_count +new_start,new_count @@
+    // When new_count is 1, git may omit it: @@ -2,0 +3 @@
     let plus_part = header.split('+').nth(1)?;
-    let new_start = plus_part.split(',').next()?.trim();
+    let range = plus_part.split_whitespace().next()?.trim();
+    let new_start = range.split(',').next()?.trim();
     new_start.parse().ok()
-}
-
-fn hunk_has_context_line(header: &str) -> bool {
-    header
-        .split("@@")
-        .nth(2)
-        .is_some_and(|rest| rest.trim_start().starts_with(|c: char| c != '+' && c != '-'))
 }
 
 #[cfg(test)]
@@ -76,8 +70,9 @@ index abc..def 100644
 --- a/src/lib.rs
 +++ b/src/lib.rs
 @@ -10,3 +10,4 @@ fn foo() {
+ fn foo() {
      let x = 1;
-+    // todo: high fix this before release
++    // todo: high: fix this before release
      let y = 2;
 ";
 
@@ -85,7 +80,24 @@ index abc..def 100644
         assert_eq!(todos.len(), 1);
         assert_eq!(todos[0].file, "src/lib.rs");
         assert_eq!(todos[0].line, 12);
-        assert_eq!(todos[0].priority, Priority::High);
+        assert_eq!(todos[0].priority, Some(Priority::High));
+        assert_eq!(todos[0].task, "fix this before release");
+    }
+
+    #[test]
+    fn parses_single_line_insertion_hunk() {
+        let diff = "\
+diff --git a/src/lib.rs b/src/lib.rs
+index abc..def 100644
+--- a/src/lib.rs
++++ b/src/lib.rs
+@@ -2,0 +3 @@ fn foo() {
++    // todo: high: fix this before release
+";
+
+        let todos = parse_staged_diff(diff);
+        assert_eq!(todos.len(), 1);
+        assert_eq!(todos[0].line, 3);
     }
 
     #[test]
@@ -95,10 +107,26 @@ diff --git a/a.rs b/a.rs
 --- a/a.rs
 +++ b/a.rs
 @@ -1 +1 @@
--// todo: high old comment
+-// todo: high: old comment
 ";
 
         assert!(parse_staged_diff(diff).is_empty());
+    }
+
+    #[test]
+    fn parses_plain_todo_without_priority() {
+        let diff = "\
+diff --git a/a.rs b/a.rs
+--- a/a.rs
++++ b/a.rs
+@@ -0,0 +1 @@
++// todo: add unit tests
+";
+
+        let todos = parse_staged_diff(diff);
+        assert_eq!(todos.len(), 1);
+        assert_eq!(todos[0].priority, None);
+        assert_eq!(todos[0].task, "add unit tests");
     }
 
     #[test]
@@ -108,14 +136,15 @@ diff --git a/a.rs b/a.rs
 --- a/a.rs
 +++ b/a.rs
 @@ -0,0 +1,3 @@
-+// todo: low one
-+// todo: high two
-+// todo: medium three
++// todo: low: one
++// todo: high: two
++// todo: medium: three
 ";
 
         let todos = parse_staged_diff(diff);
-        assert_eq!(todos[0].priority, Priority::High);
-        assert_eq!(todos[1].priority, Priority::Medium);
-        assert_eq!(todos[2].priority, Priority::Low);
+        assert_eq!(todos[0].priority, Some(Priority::High));
+        assert_eq!(todos[0].task, "two");
+        assert_eq!(todos[1].priority, Some(Priority::Medium));
+        assert_eq!(todos[2].priority, Some(Priority::Low));
     }
 }
